@@ -63,6 +63,16 @@ der, err := cms.Sign(content, cert, key, cms.SignOptions{
 
 `key` is any `crypto.Signer`: a key in memory, or one on a card.
 
+### Bundle certificates
+
+```go
+der, err := cms.CertificatesOnly(certs...) // a .p7c: a CA's certificates, as RFC 5280 publishes them
+```
+
+A SignedData of certificates alone, with no content and no signers, the
+degenerate case of RFC 5652 §5, which `Parse` reads back and OpenSSL reads as
+PKCS #7.
+
 ## Interoperability
 
 `testdata` holds signatures made by `openssl cms -sign` (RSA PKCS #1 v1.5,

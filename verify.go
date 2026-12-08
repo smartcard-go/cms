@@ -1,0 +1,208 @@
+package cms
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/subtle"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"errors"
+	"fmt"
+	"slices"
+)
+
+// ErrVerification is a signature that does not verify: one made with
+// another key, or over other content or attributes.
+var ErrVerification = errors.New("cms: the signature does not verify")
+
+// VerifyOptions are what [SignedData.Verify] takes besides the SignedData.
+type VerifyOptions struct {
+	// Content is the content of a detached signature. Where the SignedData
+	// encapsulates its content, Content is ignored.
+	Content []byte
+
+	// Certificates are further certificates a signer's may be among, for a
+	// SignedData that leaves its signers' out.
+	Certificates []*x509.Certificate
+}
+
+// Verify checks every signer's signature over the content and returns each
+// signer's certificate, in the order of Signers, as RFC 5652 §5.6 has it:
+//
+//   - where the signer has signed attributes, they hold a content type that
+//     is the SignedData's, and a message digest that is the content's, and
+//     the signature is over them;
+//   - where it has none, the content is of type OIDData, and the signature
+//     is over the content.
+//
+// The certificates are not validated: that is the caller's, with
+// [x509.Certificate.Verify].
+func (sd *SignedData) Verify(opts VerifyOptions) ([]*x509.Certificate, error) {
+	if len(sd.Signers) == 0 {
+		return nil, fmt.Errorf("%w: no signers", ErrMalformed)
+	}
+	content := sd.Content
+	if content == nil {
+		content = opts.Content
+	}
+	candidates := slices.Concat(sd.Certificates, opts.Certificates)
+	signers := make([]*x509.Certificate, 0, len(sd.Signers))
+	for i, s := range sd.Signers {
+		cert := s.certificateOf(candidates)
+		if cert == nil {
+			return nil, fmt.Errorf("cms: signer %d: no certificate for it", i)
+		}
+		if err := s.verify(sd.ContentType, content, cert); err != nil {
+			return nil, fmt.Errorf("cms: signer %d: %w", i, err)
+		}
+		signers = append(signers, cert)
+	}
+	return signers, nil
+}
+
+func (s *SignerInfo) verify(contentType asn1.ObjectIdentifier, content []byte, cert *x509.Certificate) error {
+	h, ok := hashOf(s.DigestAlgorithm.Algorithm)
+	if !ok {
+		return fmt.Errorf("a digest algorithm %v this package does not take", s.DigestAlgorithm.Algorithm)
+	}
+	signed := content
+	if s.signedAttrs == nil {
+		if !contentType.Equal(OIDData) {
+			return fmt.Errorf("%w: content of type %v with no signed attributes", ErrMalformed, contentType)
+		}
+	} else {
+		if err := s.checkAttributes(contentType, h, content); err != nil {
+			return err
+		}
+		signed = s.signedAttrs
+	}
+	return verifySignature(cert.PublicKey, s.SignatureAlgorithm, h, signed, s.Signature)
+}
+
+// checkAttributes checks the content type and message digest attributes, RFC
+// 5652 §11.1 and §11.2.
+func (s *SignerInfo) checkAttributes(contentType asn1.ObjectIdentifier, h crypto.Hash, content []byte) error {
+	ct, ok := s.Attribute(OIDContentType)
+	if !ok {
+		return fmt.Errorf("%w: no content type attribute", ErrMalformed)
+	}
+	var got asn1.ObjectIdentifier
+	if err := ct.Unmarshal(&got); err != nil {
+		return err
+	}
+	if !got.Equal(contentType) {
+		return fmt.Errorf("%w: the content type attribute is %v, the content's %v", ErrVerification, got, contentType)
+	}
+	md, ok := s.Attribute(OIDMessageDigest)
+	if !ok {
+		return fmt.Errorf("%w: no message digest attribute", ErrMalformed)
+	}
+	var digest []byte
+	if err := md.Unmarshal(&digest); err != nil {
+		return err
+	}
+	hh := h.New()
+	hh.Write(content)
+	if subtle.ConstantTimeCompare(digest, hh.Sum(nil)) != 1 {
+		return fmt.Errorf("%w: the message digest is not the content's", ErrVerification)
+	}
+	return nil
+}
+
+// verifySignature checks sig over signed, by pub, as alg says, with h as the
+// digest where the scheme hashes.
+func verifySignature(pub crypto.PublicKey, alg pkix.AlgorithmIdentifier, h crypto.Hash, signed, sig []byte) error {
+	sch, pss, err := schemeOf(alg, h)
+	if err != nil {
+		return err
+	}
+	if sch == schemeEd25519 {
+		k, ok := pub.(ed25519.PublicKey)
+		if !ok || !ed25519.Verify(k, signed, sig) {
+			return ErrVerification
+		}
+		return nil
+	}
+	hh := h.New()
+	hh.Write(signed)
+	digest := hh.Sum(nil)
+	switch k := pub.(type) {
+	case *rsa.PublicKey:
+		switch sch {
+		case schemePKCS1v15:
+			err = rsa.VerifyPKCS1v15(k, h, digest, sig)
+		case schemePSS:
+			err = rsa.VerifyPSS(k, h, digest, sig, pss)
+		default:
+			return fmt.Errorf("%w: an RSA key and the algorithm %v", ErrVerification, alg.Algorithm)
+		}
+		if err != nil {
+			return ErrVerification
+		}
+		return nil
+	case *ecdsa.PublicKey:
+		if sch != schemeECDSA || !ecdsa.VerifyASN1(k, digest, sig) {
+			return ErrVerification
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: a key of type %T", ErrVerification, pub)
+}
+
+// schemeOf is the signature scheme alg names, checking that a hash it names
+// is h, and for PSS the options its parameters give.
+func schemeOf(alg pkix.AlgorithmIdentifier, h crypto.Hash) (scheme, *rsa.PSSOptions, error) {
+	for _, a := range signatureAlgorithms {
+		if a.oid.Equal(alg.Algorithm) {
+			if a.hash != h {
+				return 0, nil, fmt.Errorf("%w: the signature algorithm %v with the digest %v", ErrMalformed, alg.Algorithm, h)
+			}
+			return a.scheme, nil, nil
+		}
+	}
+	switch {
+	case alg.Algorithm.Equal(oidRSAEncryption):
+		return schemePKCS1v15, nil, nil
+	case alg.Algorithm.Equal(oidECPublicKey):
+		return schemeECDSA, nil, nil
+	case alg.Algorithm.Equal(oidEd25519):
+		return schemeEd25519, nil, nil
+	case alg.Algorithm.Equal(oidRSASSAPSS):
+		opts, err := pssOptions(alg.Parameters, h)
+		return schemePSS, opts, err
+	}
+	return 0, nil, fmt.Errorf("%w: a signature algorithm %v this package does not take", ErrMalformed, alg.Algorithm)
+}
+
+// pssOptions reads RSASSA-PSS-params, RFC 4055 §3.1: the hash must be h, and
+// MGF1 over it, as crypto/rsa computes it.
+func pssOptions(params asn1.RawValue, h crypto.Hash) (*rsa.PSSOptions, error) {
+	var p pssParameters
+	if err := unmarshal(params.FullBytes, &p); err != nil {
+		return nil, err
+	}
+	hash, ok := hashOf(p.Hash.Algorithm)
+	if p.Hash.Algorithm == nil {
+		return nil, fmt.Errorf("%w: PSS with SHA-1, the default, which this package does not take", ErrMalformed)
+	}
+	if !ok || hash != h {
+		return nil, fmt.Errorf("%w: PSS with the hash %v and the digest %v", ErrMalformed, p.Hash.Algorithm, h)
+	}
+	var mgfHash pkix.AlgorithmIdentifier
+	if !p.MGF.Algorithm.Equal(oidMGF1) {
+		return nil, fmt.Errorf("%w: PSS with the mask %v, not MGF1", ErrMalformed, p.MGF.Algorithm)
+	}
+	if err := unmarshal(p.MGF.Parameters.FullBytes, &mgfHash); err != nil {
+		return nil, err
+	}
+	if m, ok := hashOf(mgfHash.Algorithm); !ok || m != h {
+		return nil, fmt.Errorf("%w: PSS with MGF1 over %v, not the hash", ErrMalformed, mgfHash.Algorithm)
+	}
+	if p.TrailerField != 1 {
+		return nil, fmt.Errorf("%w: PSS with the trailer field %d", ErrMalformed, p.TrailerField)
+	}
+	return &rsa.PSSOptions{Hash: h, SaltLength: p.SaltLength}, nil
+}

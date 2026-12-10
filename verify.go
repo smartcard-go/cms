@@ -83,11 +83,11 @@ func (s *SignerInfo) verify(contentType asn1.ObjectIdentifier, content []byte, c
 }
 
 // checkAttributes checks the content type and message digest attributes, RFC
-// 5652 §11.1 and §11.2.
+// 5652 §11.1 and §11.2, rejecting duplicate occurrences of either attribute.
 func (s *SignerInfo) checkAttributes(contentType asn1.ObjectIdentifier, h crypto.Hash, content []byte) error {
-	ct, ok := s.Attribute(OIDContentType)
-	if !ok {
-		return fmt.Errorf("%w: no content type attribute", ErrMalformed)
+	ct, err := s.uniqueAttribute(OIDContentType, "content type")
+	if err != nil {
+		return err
 	}
 	var got asn1.ObjectIdentifier
 	if err := ct.Unmarshal(&got); err != nil {
@@ -96,9 +96,9 @@ func (s *SignerInfo) checkAttributes(contentType asn1.ObjectIdentifier, h crypto
 	if !got.Equal(contentType) {
 		return fmt.Errorf("%w: the content type attribute is %v, the content's %v", ErrVerification, got, contentType)
 	}
-	md, ok := s.Attribute(OIDMessageDigest)
-	if !ok {
-		return fmt.Errorf("%w: no message digest attribute", ErrMalformed)
+	md, err := s.uniqueAttribute(OIDMessageDigest, "message digest")
+	if err != nil {
+		return err
 	}
 	var digest []byte
 	if err := md.Unmarshal(&digest); err != nil {
@@ -110,6 +110,25 @@ func (s *SignerInfo) checkAttributes(contentType asn1.ObjectIdentifier, h crypto
 		return fmt.Errorf("%w: the message digest is not the content's", ErrVerification)
 	}
 	return nil
+}
+
+func (s *SignerInfo) uniqueAttribute(oid asn1.ObjectIdentifier, name string) (Attribute, error) {
+	var found Attribute
+	count := 0
+	for _, a := range s.SignedAttributes {
+		if a.Type.Equal(oid) {
+			found = a
+			count++
+		}
+	}
+	switch count {
+	case 0:
+		return Attribute{}, fmt.Errorf("%w: no %s attribute", ErrMalformed, name)
+	case 1:
+		return found, nil
+	default:
+		return Attribute{}, fmt.Errorf("%w: duplicate %s attribute", ErrMalformed, name)
+	}
 }
 
 // verifySignature checks sig over signed, by pub, as alg says, with h as the
@@ -169,6 +188,9 @@ func schemeOf(alg pkix.AlgorithmIdentifier, h crypto.Hash) (scheme, *rsa.PSSOpti
 	case alg.Algorithm.Equal(oidECPublicKey):
 		return schemeECDSA, nil, nil
 	case alg.Algorithm.Equal(oidEd25519):
+		if h != crypto.SHA512 {
+			return 0, nil, fmt.Errorf("%w: Ed25519 requires SHA-512, not %v", ErrMalformed, h)
+		}
 		return schemeEd25519, nil, nil
 	case alg.Algorithm.Equal(oidRSASSAPSS):
 		opts, err := pssOptions(alg.Parameters, h)
@@ -200,6 +222,9 @@ func pssOptions(params asn1.RawValue, h crypto.Hash) (*rsa.PSSOptions, error) {
 	}
 	if m, ok := hashOf(mgfHash.Algorithm); !ok || m != h {
 		return nil, fmt.Errorf("%w: PSS with MGF1 over %v, not the hash", ErrMalformed, mgfHash.Algorithm)
+	}
+	if p.SaltLength <= 0 {
+		return nil, fmt.Errorf("%w: PSS with salt length %d", ErrMalformed, p.SaltLength)
 	}
 	if p.TrailerField != 1 {
 		return nil, fmt.Errorf("%w: PSS with the trailer field %d", ErrMalformed, p.TrailerField)

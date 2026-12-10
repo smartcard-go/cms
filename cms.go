@@ -173,6 +173,9 @@ func parseSignerInfo(si *signerInfo) (*SignerInfo, error) {
 		}
 		s.Issuer, s.SerialNumber = ias.Issuer.FullBytes, ias.SerialNumber
 	case si.SID.Class == classContext && si.SID.Tag == tagSubjectKeyID:
+		if si.SID.IsCompound || len(si.SID.Bytes) == 0 {
+			return nil, fmt.Errorf("%w: empty or compound subject key identifier", ErrMalformed)
+		}
 		s.SubjectKeyID = si.SID.Bytes
 	default:
 		return nil, fmt.Errorf("%w: a signer identifier of class %d, tag %d", ErrMalformed, si.SID.Class, si.SID.Tag)
@@ -210,13 +213,18 @@ func parseAttributes(set []byte) ([]Attribute, error) {
 // certificateOf is the certificate among certs that s names.
 func (s *SignerInfo) certificateOf(certs []*x509.Certificate) *x509.Certificate {
 	for _, c := range certs {
+		if c == nil {
+			continue
+		}
 		switch {
-		case s.SubjectKeyID != nil:
+		case len(s.SubjectKeyID) > 0:
 			if bytes.Equal(c.SubjectKeyId, s.SubjectKeyID) {
 				return c
 			}
-		case bytes.Equal(c.RawIssuer, s.Issuer) && c.SerialNumber.Cmp(s.SerialNumber) == 0:
-			return c
+		case s.SerialNumber != nil && c.SerialNumber != nil:
+			if bytes.Equal(c.RawIssuer, s.Issuer) && c.SerialNumber.Cmp(s.SerialNumber) == 0 {
+				return c
+			}
 		}
 	}
 	return nil

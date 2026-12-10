@@ -1,6 +1,7 @@
 package cms
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -20,8 +21,9 @@ var ErrVerification = errors.New("cms: the signature does not verify")
 
 // VerifyOptions are what [SignedData.Verify] takes besides the SignedData.
 type VerifyOptions struct {
-	// Content is the content of a detached signature. Where the SignedData
-	// encapsulates its content, Content is ignored.
+	// Content is the expected content for a detached signature. When the
+	// SignedData encapsulates content and Content is also non-nil, Verify
+	// requires the encapsulated content to match Content.
 	Content []byte
 
 	// Certificates are further certificates a signer's may be among, for a
@@ -44,6 +46,9 @@ func (sd *SignedData) Verify(opts VerifyOptions) ([]*x509.Certificate, error) {
 	if len(sd.Signers) == 0 {
 		return nil, fmt.Errorf("%w: no signers", ErrMalformed)
 	}
+	if sd.Content != nil && opts.Content != nil && !bytes.Equal(sd.Content, opts.Content) {
+		return nil, fmt.Errorf("%w: encapsulated content does not match expected content", ErrVerification)
+	}
 	content := sd.Content
 	if content == nil {
 		content = opts.Content
@@ -51,6 +56,9 @@ func (sd *SignedData) Verify(opts VerifyOptions) ([]*x509.Certificate, error) {
 	candidates := slices.Concat(sd.Certificates, opts.Certificates)
 	signers := make([]*x509.Certificate, 0, len(sd.Signers))
 	for i, s := range sd.Signers {
+		if !digestListed(sd.DigestAlgorithms, s.DigestAlgorithm.Algorithm) {
+			return nil, fmt.Errorf("%w: signer %d: digest algorithm %v not listed in SignedData.DigestAlgorithms", ErrMalformed, i, s.DigestAlgorithm.Algorithm)
+		}
 		cert := s.certificateOf(candidates)
 		if cert == nil {
 			return nil, fmt.Errorf("%w: signer %d: no certificate for it", ErrVerification, i)
@@ -63,7 +71,29 @@ func (sd *SignedData) Verify(opts VerifyOptions) ([]*x509.Certificate, error) {
 	return signers, nil
 }
 
+func digestListed(algs []pkix.AlgorithmIdentifier, want asn1.ObjectIdentifier) bool {
+	return slices.ContainsFunc(algs, func(a pkix.AlgorithmIdentifier) bool {
+		return a.Algorithm.Equal(want)
+	})
+}
+
+func validNullOrEmpty(raw asn1.RawValue) bool {
+	if len(raw.FullBytes) == 0 {
+		return true
+	}
+	return raw.Class == asn1.ClassUniversal && raw.Tag == asn1.TagNull && !raw.IsCompound && len(raw.Bytes) == 0
+}
+
 func (s *SignerInfo) verify(contentType asn1.ObjectIdentifier, content []byte, cert *x509.Certificate) error {
+	switch {
+	case len(s.SubjectKeyID) > 0 && s.Version != 3:
+		return fmt.Errorf("%w: subject key identifier signer must have version 3, got %d", ErrMalformed, s.Version)
+	case len(s.SubjectKeyID) == 0 && s.Version != 1:
+		return fmt.Errorf("%w: issuer and serial number signer must have version 1, got %d", ErrMalformed, s.Version)
+	}
+	if !validNullOrEmpty(s.DigestAlgorithm.Parameters) {
+		return fmt.Errorf("%w: invalid parameters on digest algorithm %v", ErrMalformed, s.DigestAlgorithm.Algorithm)
+	}
 	h, ok := hashOf(s.DigestAlgorithm.Algorithm)
 	if !ok {
 		return fmt.Errorf("%w: unsupported digest algorithm %v", ErrMalformed, s.DigestAlgorithm.Algorithm)

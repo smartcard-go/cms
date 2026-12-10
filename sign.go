@@ -51,6 +51,14 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 	if key == nil {
 		return nil, errors.New("cms: sign with nil key")
 	}
+	if eq, ok := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); !ok || !eq.Equal(key.Public()) {
+		return nil, errors.New("cms: certificate public key does not match signer key")
+	}
+	for _, a := range opts.Attributes {
+		if a.Type.Equal(OIDContentType) || a.Type.Equal(OIDMessageDigest) {
+			return nil, fmt.Errorf("cms: attribute %v is managed by Sign and must not be supplied in Attributes", a.Type)
+		}
+	}
 	contentType := opts.ContentType
 	if contentType == nil {
 		contentType = OIDData

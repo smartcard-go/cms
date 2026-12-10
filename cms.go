@@ -1,17 +1,3 @@
-// Package cms reads, verifies and makes the SignedData of the Cryptographic
-// Message Syntax, RFC 5652: content, signed or detached, with a signature by
-// each signer over the content's digest and the attributes that go with it.
-//
-// It verifies RSA PKCS #1 v1.5 and RSASSA-PSS (RFC 4055), ECDSA (RFC 5758)
-// and Ed25519 (RFC 8419) signatures, with SHA-2 and SHA-3 digests, using
-// the standard library alone. SHA-1 and MD5 are refused. Verifying a
-// signature does not validate the signer's certificate: build its chain with
-// [x509.Certificate.Verify], from the certificate [SignedData.Verify]
-// returns.
-//
-// The encoding is DER, as RFC 5652 has signed attributes encoded and as
-// smart cards and most signers write SignedData. A BER encoding, such as an
-// indefinite length, is refused.
 package cms
 
 import (

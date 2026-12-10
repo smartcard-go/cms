@@ -53,10 +53,10 @@ func (sd *SignedData) Verify(opts VerifyOptions) ([]*x509.Certificate, error) {
 	for i, s := range sd.Signers {
 		cert := s.certificateOf(candidates)
 		if cert == nil {
-			return nil, fmt.Errorf("cms: signer %d: no certificate for it", i)
+			return nil, fmt.Errorf("%w: signer %d: no certificate for it", ErrVerification, i)
 		}
 		if err := s.verify(sd.ContentType, content, cert); err != nil {
-			return nil, fmt.Errorf("cms: signer %d: %w", i, err)
+			return nil, fmt.Errorf("signer %d: %w", i, err)
 		}
 		signers = append(signers, cert)
 	}
@@ -66,7 +66,7 @@ func (sd *SignedData) Verify(opts VerifyOptions) ([]*x509.Certificate, error) {
 func (s *SignerInfo) verify(contentType asn1.ObjectIdentifier, content []byte, cert *x509.Certificate) error {
 	h, ok := hashOf(s.DigestAlgorithm.Algorithm)
 	if !ok {
-		return fmt.Errorf("a digest algorithm %v this package does not take", s.DigestAlgorithm.Algorithm)
+		return fmt.Errorf("%w: unsupported digest algorithm %v", ErrMalformed, s.DigestAlgorithm.Algorithm)
 	}
 	signed := content
 	if s.signedAttrs == nil {

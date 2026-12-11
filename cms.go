@@ -1,17 +1,3 @@
-// Package cms reads, verifies and makes the SignedData of the Cryptographic
-// Message Syntax, RFC 5652: content, signed or detached, with a signature by
-// each signer over the content's digest and the attributes that go with it.
-//
-// It verifies RSA PKCS #1 v1.5 and RSASSA-PSS (RFC 4055), ECDSA (RFC 5758)
-// and Ed25519 (RFC 8419) signatures, with SHA-2 and SHA-3 digests, using
-// the standard library alone. SHA-1 and MD5 are refused. Verifying a
-// signature does not validate the signer's certificate: build its chain with
-// [x509.Certificate.Verify], from the certificate [SignedData.Verify]
-// returns.
-//
-// The encoding is DER, as RFC 5652 has signed attributes encoded and as
-// smart cards and most signers write SignedData. A BER encoding, such as an
-// indefinite length, is refused.
 package cms
 
 import (
@@ -173,6 +159,9 @@ func parseSignerInfo(si *signerInfo) (*SignerInfo, error) {
 		}
 		s.Issuer, s.SerialNumber = ias.Issuer.FullBytes, ias.SerialNumber
 	case si.SID.Class == classContext && si.SID.Tag == tagSubjectKeyID:
+		if si.SID.IsCompound || len(si.SID.Bytes) == 0 {
+			return nil, fmt.Errorf("%w: empty or compound subject key identifier", ErrMalformed)
+		}
 		s.SubjectKeyID = si.SID.Bytes
 	default:
 		return nil, fmt.Errorf("%w: a signer identifier of class %d, tag %d", ErrMalformed, si.SID.Class, si.SID.Tag)
@@ -210,13 +199,18 @@ func parseAttributes(set []byte) ([]Attribute, error) {
 // certificateOf is the certificate among certs that s names.
 func (s *SignerInfo) certificateOf(certs []*x509.Certificate) *x509.Certificate {
 	for _, c := range certs {
+		if c == nil {
+			continue
+		}
 		switch {
-		case s.SubjectKeyID != nil:
+		case len(s.SubjectKeyID) > 0:
 			if bytes.Equal(c.SubjectKeyId, s.SubjectKeyID) {
 				return c
 			}
-		case bytes.Equal(c.RawIssuer, s.Issuer) && c.SerialNumber.Cmp(s.SerialNumber) == 0:
-			return c
+		case s.SerialNumber != nil && c.SerialNumber != nil:
+			if bytes.Equal(c.RawIssuer, s.Issuer) && c.SerialNumber.Cmp(s.SerialNumber) == 0 {
+				return c
+			}
 		}
 	}
 	return nil

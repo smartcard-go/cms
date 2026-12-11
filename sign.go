@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -44,6 +45,20 @@ type SignOptions struct {
 // whose certificate is cert, as RFC 5652 §5 has it: with signed attributes,
 // the signer identified by issuer and serial number.
 func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOptions) ([]byte, error) {
+	if cert == nil {
+		return nil, errors.New("cms: sign with nil certificate")
+	}
+	if key == nil {
+		return nil, errors.New("cms: sign with nil key")
+	}
+	if eq, ok := cert.PublicKey.(interface{ Equal(crypto.PublicKey) bool }); !ok || !eq.Equal(key.Public()) {
+		return nil, errors.New("cms: certificate public key does not match signer key")
+	}
+	for _, a := range opts.Attributes {
+		if a.Type.Equal(OIDContentType) || a.Type.Equal(OIDMessageDigest) {
+			return nil, fmt.Errorf("cms: attribute %v is managed by Sign and must not be supplied in Attributes", a.Type)
+		}
+	}
 	contentType := opts.ContentType
 	if contentType == nil {
 		contentType = OIDData
@@ -119,11 +134,16 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		if certs == nil {
 			certs = []*x509.Certificate{cert}
 		}
-		var raw []byte
+		var raws [][]byte
 		for _, c := range certs {
-			raw = append(raw, c.Raw...)
+			if c != nil {
+				raws = append(raws, c.Raw)
+			}
 		}
-		sd.Certificates = asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: raw}
+		if len(raws) > 0 {
+			slices.SortFunc(raws, bytes.Compare)
+			sd.Certificates = asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: bytes.Join(raws, nil)}
+		}
 	}
 	inner, err := asn1.Marshal(sd)
 	if err != nil {

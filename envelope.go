@@ -439,7 +439,7 @@ func buildRSAKeyTrans(cert *x509.Certificate, pub *rsa.PublicKey, cek []byte, us
 	var encKey []byte
 	var alg pkix.AlgorithmIdentifier
 	if usePKCS1v15 {
-		encKey, err = rsa.EncryptPKCS1v15(rand.Reader, pub, cek)
+		encKey, err = rsa.EncryptPKCS1v15(rand.Reader, pub, cek) //nolint:staticcheck // explicit legacy CMS RSA PKCS#1 v1.5 opt-in
 		if err != nil {
 			return asn1.RawValue{}, err
 		}
@@ -616,7 +616,7 @@ func marshalECCSharedInfo(wrapOID asn1.ObjectIdentifier, ukm []byte, keyBits int
 		return nil, fmt.Errorf("cms: invalid ECC shared info keyBits %d", keyBits)
 	}
 	var suppPub [4]byte
-	binary.BigEndian.PutUint32(suppPub[:], uint32(keyBits)) //nolint:gosec // bounds checked above
+	binary.BigEndian.PutUint32(suppPub[:], uint32(keyBits))
 	return asn1.Marshal(eccCMSSharedInfoASN1{
 		KeyInfo:     pkix.AlgorithmIdentifier{Algorithm: wrapOID},
 		EntityUInfo: ukm,
@@ -861,7 +861,7 @@ func parseOriginatorECDHKey(orig asn1.RawValue) (*ecdh.PublicKey, error) {
 	}
 	var curve ecdh.Curve
 	hasCurveParam := len(opk.Algorithm.Parameters.FullBytes) > 0 &&
-		!(opk.Algorithm.Parameters.Class == asn1.ClassUniversal && opk.Algorithm.Parameters.Tag == asn1.TagNull)
+		(opk.Algorithm.Parameters.Class != asn1.ClassUniversal || opk.Algorithm.Parameters.Tag != asn1.TagNull)
 	if hasCurveParam {
 		var curveOID asn1.ObjectIdentifier
 		if err := unmarshal(opk.Algorithm.Parameters.FullBytes, &curveOID); err != nil {

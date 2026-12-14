@@ -53,7 +53,7 @@ type SignOptions struct {
 // Sign makes a ContentInfo holding a SignedData of content, signed by key,
 // whose certificate is cert, as RFC 5652 §5 has it: with signed attributes,
 // the signer identified by issuer and serial number.
-func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOptions) ([]byte, error) {
+func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOptions) ([]byte, error) { //nolint:gocritic // SignOptions is passed by value in the public API
 	if err := validateSignInputs(cert, key, opts.Attributes); err != nil {
 		return nil, err
 	}
@@ -98,7 +98,7 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		return nil, fmt.Errorf("cms: sign: %w", err)
 	}
 
-	si, err := buildSignerInfo(cert, digestOID, attrs, sigAlg, sig, opts)
+	si, err := buildSignerInfo(cert, digestOID, attrs, sigAlg, sig, &opts)
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +139,9 @@ func validateSignInputs(cert *x509.Certificate, key crypto.Signer, attrs []Attri
 	if key == nil {
 		return errors.New("cms: sign with nil key")
 	}
-	if eq, ok := cert.PublicKey.(interface{ Equal(other crypto.PublicKey) bool }); !ok || !eq.Equal(key.Public()) {
+	if eq, ok := cert.PublicKey.(interface {
+		Equal(other crypto.PublicKey) bool
+	}); !ok || !eq.Equal(key.Public()) {
 		return errors.New("cms: certificate public key does not match signer key")
 	}
 	for _, a := range attrs {
@@ -156,7 +158,7 @@ func buildSignerInfo(
 	attrs []byte,
 	sigAlg pkix.AlgorithmIdentifier,
 	sig []byte,
-	opts SignOptions,
+	opts *SignOptions,
 ) (signerInfo, error) {
 	unsigned := slices.Clone(opts.UnsignedAttributes)
 	if opts.UnsignedAttrsFunc != nil {

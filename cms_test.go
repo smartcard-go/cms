@@ -262,7 +262,7 @@ func FuzzParse(f *testing.F) {
 		}
 		f.Add(b)
 	}
-	f.Fuzz(func(t *testing.T, der []byte) {
+	f.Fuzz(func(_ *testing.T, der []byte) {
 		sd, err := cms.Parse(der)
 		if err != nil {
 			return

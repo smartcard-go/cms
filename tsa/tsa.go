@@ -281,7 +281,8 @@ func Issue(reqDER []byte, tsaCert *x509.Certificate, tsaKey crypto.Signer, opts 
 		return nil, fmt.Errorf("tsa: signingCertificateV2: %w", err)
 	}
 
-	certs := []*x509.Certificate{tsaCert}
+	certs := make([]*x509.Certificate, 0, 1+len(opts.Chain))
+	certs = append(certs, tsaCert)
 	certs = append(certs, opts.Chain...)
 
 	tokenDER, err := cms.Sign(tstDER, tsaCert, tsaKey, cms.SignOptions{

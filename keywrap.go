@@ -108,7 +108,7 @@ func x963KDF(h crypto.Hash, sharedSecret, sharedInfo []byte, keyLen int) ([]byte
 	out := make([]byte, 0, reps*hashSize)
 	var counter [4]byte
 	for i := 1; i <= reps; i++ {
-		binary.BigEndian.PutUint32(counter[:], uint32(i)) //nolint:gosec // i >= 1 and bounded by reps
+		binary.BigEndian.PutUint32(counter[:], uint32(i))
 		hh := h.New()
 		hh.Write(sharedSecret)
 		hh.Write(counter[:])

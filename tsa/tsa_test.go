@@ -129,11 +129,11 @@ func TestIssueAndVerifyAndHTTP(t *testing.T) {
 
 	// Tampered payload must fail verification.
 	if _, err := tsa.VerifyToken(tok.Raw, []byte("tampered"), tsa.VerifyOptions{Roots: roots}); err == nil {
-		t.Fatalf("expected verification failure on tampered payload")
+		t.Fatal("expected verification failure on tampered payload")
 	}
 	// Wrong nonce must fail verification.
 	if _, err := tsa.VerifyToken(tok.Raw, payload, tsa.VerifyOptions{Nonce: big.NewInt(999999)}); err == nil {
-		t.Fatalf("expected verification failure on mismatched nonce")
+		t.Fatal("expected verification failure on mismatched nonce")
 	}
 
 	// Embed timestamp as CMS unsigned attribute (RFC 3161 Appendix A).
@@ -167,7 +167,7 @@ func TestIssueAndVerifyAndHTTP(t *testing.T) {
 	}
 	attr, ok := sd.Signers[0].UnsignedAttribute(cms.OIDSignatureTimeStampToken)
 	if !ok {
-		t.Fatalf("missing id-aa-signatureTimeStampToken unsigned attribute")
+		t.Fatal("missing id-aa-signatureTimeStampToken unsigned attribute")
 	}
 	if len(attr.Values) != 1 {
 		t.Fatalf("expected 1 timestamp token value, got %d", len(attr.Values))
@@ -179,7 +179,7 @@ func TestIssueAndVerifyAndHTTP(t *testing.T) {
 		t.Fatalf("VerifyToken on embedded signature timestamp failed: %v", err)
 	}
 	if verifiedTok.Info.GenTime.IsZero() {
-		t.Fatalf("expected non-zero verified timestamp")
+		t.Fatal("expected non-zero verified timestamp")
 	}
 }
 

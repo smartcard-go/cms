@@ -76,7 +76,7 @@ func aesKeyUnwrap(kek, ciphertext []byte) ([]byte, error) {
 	defer clear(buf[:])
 	for j := 5; j >= 0; j-- {
 		for i := n - 1; i >= 0; i-- {
-			t := uint64(n*j + i + 1)
+			t := uint64(n*j + i + 1) //nolint:gosec // n >= 1, j >= 0, i >= 0
 			var tBytes [8]byte
 			binary.BigEndian.PutUint64(tBytes[:], t)
 			for k := range 8 {
@@ -108,7 +108,7 @@ func x963KDF(h crypto.Hash, sharedSecret, sharedInfo []byte, keyLen int) ([]byte
 	out := make([]byte, 0, reps*hashSize)
 	var counter [4]byte
 	for i := 1; i <= reps; i++ {
-		binary.BigEndian.PutUint32(counter[:], uint32(i))
+		binary.BigEndian.PutUint32(counter[:], uint32(i)) //nolint:gosec // i >= 1 and bounded by reps
 		hh := h.New()
 		hh.Write(sharedSecret)
 		hh.Write(counter[:])
@@ -127,7 +127,7 @@ func pkcs7Pad(data []byte, blockSize int) []byte {
 	out := make([]byte, len(data)+pad)
 	copy(out, data)
 	for i := len(data); i < len(out); i++ {
-		out[i] = byte(pad)
+		out[i] = byte(pad) //nolint:gosec // pad is in 1..blockSize (<= 16)
 	}
 	return out
 }
@@ -137,12 +137,13 @@ func pkcs7Unpad(data []byte, blockSize int) ([]byte, error) {
 	if len(data) == 0 || len(data)%blockSize != 0 {
 		return nil, fmt.Errorf("%w: invalid padded length", ErrDecrypt)
 	}
-	padLen := int(data[len(data)-1])
+	padByte := data[len(data)-1]
+	padLen := int(padByte)
 	good := subtle.ConstantTimeLessOrEq(1, padLen) & subtle.ConstantTimeLessOrEq(padLen, blockSize)
 	checkStart := len(data) - blockSize
 	for i := checkStart; i < len(data); i++ {
 		inPad := subtle.ConstantTimeLessOrEq(len(data)-padLen, i)
-		eq := subtle.ConstantTimeByteEq(data[i], byte(padLen))
+		eq := subtle.ConstantTimeByteEq(data[i], padByte)
 		// If inPad == 1, require eq == 1.
 		good &= (1 - inPad) | eq
 	}

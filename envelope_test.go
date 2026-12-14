@@ -276,7 +276,7 @@ func TestOpenSSL3EnvelopedInterop(t *testing.T) {
 			if err := os.WriteFile(inPath, der, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command("openssl", "cms", "-decrypt", "-inform", "DER", "-in", inPath, "-recip", tc.certPath, "-inkey", tc.keyPath)
+			cmd := exec.CommandContext(t.Context(), "openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", inPath, "-recip", tc.certPath, "-inkey", tc.keyPath)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("openssl cms -decrypt failed: %v\n%s", err, out)
@@ -289,10 +289,10 @@ func TestOpenSSL3EnvelopedInterop(t *testing.T) {
 
 	// 2. OpenSSL Encrypt -> Go Decrypt (RSA PKCS#1 v1.5, RSA-OAEP SHA-256, P-256 ECDH, P-384 ECDH; CBC & GCM).
 	for _, tc := range []struct {
-		name      string
-		cert      *x509.Certificate
-		key       any
-		osslArgs  []string
+		name     string
+		cert     *x509.Certificate
+		key      any
+		osslArgs []string
 	}{
 		{
 			"OSSL->Go RSA-PKCS1v15 AES256CBC", rsaCert, rsaKey,
@@ -316,7 +316,7 @@ func TestOpenSSL3EnvelopedInterop(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cmd := exec.Command("openssl", tc.osslArgs...)
+			cmd := exec.CommandContext(t.Context(), "openssl", tc.osslArgs...)
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout = &stdout
 			cmd.Stderr = &stderr
@@ -363,7 +363,7 @@ func TestOpenSSL3EnvelopedInterop(t *testing.T) {
 		if err := os.WriteFile(sigPath, sigDER, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command("openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", sigPath, "-content", msgPath, "-noverify", "-out", os.DevNull)
+		cmd := exec.CommandContext(t.Context(), "openssl", "cms", "-verify", "-binary", "-inform", "DER", "-in", sigPath, "-content", msgPath, "-noverify", "-out", os.DevNull)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("openssl cms -verify failed: %v\n%s", err, out)
 		}

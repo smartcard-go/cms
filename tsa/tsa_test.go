@@ -217,7 +217,7 @@ func TestOpenSSLTSCrossValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := exec.Command(opensslBin, "ts", "-verify", "-data", dataPath, "-in", tsrPath, "-CAfile", caPath)
+	cmd := exec.CommandContext(t.Context(), opensslBin, "ts", "-verify", "-data", dataPath, "-in", tsrPath, "-CAfile", caPath)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("openssl ts -verify failed: %v\n%s", err, out)
@@ -228,7 +228,7 @@ func TestOpenSSLTSCrossValidation(t *testing.T) {
 
 	// 2. OpenSSL builds request -> Go issues response -> OpenSSL verifies AND Go verifies!
 	tsqPath := filepath.Join(tmp, "openssl.tsq")
-	if out, err := exec.Command(opensslBin, "ts", "-query", "-data", dataPath, "-sha256", "-cert", "-out", tsqPath).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), opensslBin, "ts", "-query", "-data", dataPath, "-sha256", "-cert", "-out", tsqPath).CombinedOutput(); err != nil {
 		t.Fatalf("openssl ts -query failed: %v\n%s", err, out)
 	}
 	osslReqDER, err := os.ReadFile(tsqPath)
@@ -243,7 +243,7 @@ func TestOpenSSLTSCrossValidation(t *testing.T) {
 	if err := os.WriteFile(osslTsrPath, osslRespDER, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.Command(opensslBin, "ts", "-verify", "-queryfile", tsqPath, "-in", osslTsrPath, "-CAfile", caPath).CombinedOutput(); err != nil {
+	if out, err := exec.CommandContext(t.Context(), opensslBin, "ts", "-verify", "-queryfile", tsqPath, "-in", osslTsrPath, "-CAfile", caPath).CombinedOutput(); err != nil {
 		t.Fatalf("openssl ts -verify (queryfile) failed: %v\n%s", err, out)
 	}
 	tok, err := tsa.ParseResponse(respDER)

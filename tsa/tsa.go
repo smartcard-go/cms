@@ -390,7 +390,7 @@ type VerifyOptions struct {
 //  3. Nonce equality check when opts.Nonce is non-nil.
 //  4. Optional X.509 trust chain verification requiring
 //     [x509.ExtKeyUsageTimeStamping] when opts.Roots is non-nil.
-func VerifyToken(tokenDER []byte, data []byte, opts VerifyOptions) (*Token, error) {
+func VerifyToken(tokenDER, data []byte, opts VerifyOptions) (*Token, error) {
 	tok, err := ParseToken(tokenDER)
 	if err != nil {
 		return nil, err

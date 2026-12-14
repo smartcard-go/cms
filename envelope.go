@@ -612,8 +612,11 @@ func buildECDHKeyAgree(cert *x509.Certificate, recipPub *ecdh.PublicKey, cek []b
 }
 
 func marshalECCSharedInfo(wrapOID asn1.ObjectIdentifier, ukm []byte, keyBits int) ([]byte, error) {
+	if keyBits < 0 || keyBits > 0x7fffffff {
+		return nil, fmt.Errorf("cms: invalid ECC shared info keyBits %d", keyBits)
+	}
 	var suppPub [4]byte
-	binary.BigEndian.PutUint32(suppPub[:], uint32(keyBits))
+	binary.BigEndian.PutUint32(suppPub[:], uint32(keyBits)) //nolint:gosec // bounds checked above
 	return asn1.Marshal(eccCMSSharedInfoASN1{
 		KeyInfo:     pkix.AlgorithmIdentifier{Algorithm: wrapOID},
 		EntityUInfo: ukm,

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/x509"
 	"encoding/asn1"
+	"errors"
 	"slices"
 )
 
@@ -12,9 +13,12 @@ import (
 // RFC 5280 §4.2.2.1 has a CA's certificates published, as a .p7c file. The
 // certificates are in the order DER sorts a SET OF.
 func CertificatesOnly(certs ...*x509.Certificate) ([]byte, error) {
-	raws := make([][]byte, len(certs))
-	for i, c := range certs {
-		raws[i] = c.Raw
+	raws := make([][]byte, 0, len(certs))
+	for _, c := range certs {
+		if c == nil {
+			return nil, errors.New("cms: nil certificate")
+		}
+		raws = append(raws, c.Raw)
 	}
 	slices.SortFunc(raws, bytes.Compare)
 	sd := signedData{

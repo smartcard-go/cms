@@ -67,7 +67,8 @@ func TestCertificatesOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		out, err := exec.CommandContext(t.Context(), openssl, "pkcs7", "-inform", "DER", "-in", path, "-print_certs", "-noout").CombinedOutput()
-		if err != nil || !bytes.Contains(out, []byte("CN=A")) || !bytes.Contains(out, []byte("CN=B")) {
+		norm := bytes.ReplaceAll(out, []byte(" = "), []byte("="))
+		if err != nil || !bytes.Contains(norm, []byte("CN=A")) || !bytes.Contains(norm, []byte("CN=B")) {
 			t.Errorf("openssl reads %s, %v", out, err)
 		}
 	}

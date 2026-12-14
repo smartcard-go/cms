@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
 	"fmt"
 	"slices"
 )
@@ -34,6 +35,15 @@ type SignOptions struct {
 	// digest, which are always there.
 	Attributes []Attribute
 
+	// UnsignedAttributes are unsigned attributes attached to the SignerInfo
+	// ([1] IMPLICIT UnsignedAttributes, RFC 5652 §5.3).
+	UnsignedAttributes []Attribute
+
+	// UnsignedAttrsFunc, when non-nil, is called after the signature value is
+	// computed to produce additional unsigned attributes (such as an RFC 3161
+	// signature timestamp token computed over the raw signature bytes).
+	UnsignedAttrsFunc func(signature []byte) ([]Attribute, error)
+
 	// Certificates are those to carry: the signer's where nil. Use
 	// OmitCertificates for none.
 	Certificates     []*x509.Certificate
@@ -43,7 +53,10 @@ type SignOptions struct {
 // Sign makes a ContentInfo holding a SignedData of content, signed by key,
 // whose certificate is cert, as RFC 5652 §5 has it: with signed attributes,
 // the signer identified by issuer and serial number.
-func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOptions) ([]byte, error) {
+func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOptions) ([]byte, error) { //nolint:gocritic // SignOptions is passed by value in the public API
+	if err := validateSignInputs(cert, key, opts.Attributes); err != nil {
+		return nil, err
+	}
 	contentType := opts.ContentType
 	if contentType == nil {
 		contentType = OIDData
@@ -85,17 +98,9 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		return nil, fmt.Errorf("cms: sign: %w", err)
 	}
 
-	sid, err := asn1.Marshal(issuerAndSerialNumber{Issuer: asn1.RawValue{FullBytes: cert.RawIssuer}, SerialNumber: cert.SerialNumber})
+	si, err := buildSignerInfo(cert, digestOID, attrs, sigAlg, sig, &opts)
 	if err != nil {
 		return nil, err
-	}
-	si := signerInfo{
-		Version:            1,
-		SID:                asn1.RawValue{FullBytes: sid},
-		DigestAlgorithm:    pkix.AlgorithmIdentifier{Algorithm: digestOID},
-		SignedAttrs:        asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: attrs[headerLength(attrs):]},
-		SignatureAlgorithm: sigAlg,
-		Signature:          sig,
 	}
 
 	version := 1 // RFC 5652 §5.1: 3 for content that is not id-data
@@ -115,15 +120,7 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		}
 	}
 	if !opts.OmitCertificates {
-		certs := opts.Certificates
-		if certs == nil {
-			certs = []*x509.Certificate{cert}
-		}
-		var raw []byte
-		for _, c := range certs {
-			raw = append(raw, c.Raw...)
-		}
-		sd.Certificates = asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: raw}
+		sd.Certificates = encodeCertificates(cert, opts.Certificates)
 	}
 	inner, err := asn1.Marshal(sd)
 	if err != nil {
@@ -133,6 +130,82 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		ContentType: OIDSignedData,
 		Content:     asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: inner},
 	})
+}
+
+func validateSignInputs(cert *x509.Certificate, key crypto.Signer, attrs []Attribute) error {
+	if cert == nil {
+		return errors.New("cms: sign with nil certificate")
+	}
+	if key == nil {
+		return errors.New("cms: sign with nil key")
+	}
+	if eq, ok := cert.PublicKey.(interface {
+		Equal(other crypto.PublicKey) bool
+	}); !ok || !eq.Equal(key.Public()) {
+		return errors.New("cms: certificate public key does not match signer key")
+	}
+	for _, a := range attrs {
+		if a.Type.Equal(OIDContentType) || a.Type.Equal(OIDMessageDigest) {
+			return fmt.Errorf("cms: attribute %v is managed by Sign and must not be supplied in Attributes", a.Type)
+		}
+	}
+	return nil
+}
+
+func buildSignerInfo(
+	cert *x509.Certificate,
+	digestOID asn1.ObjectIdentifier,
+	attrs []byte,
+	sigAlg pkix.AlgorithmIdentifier,
+	sig []byte,
+	opts *SignOptions,
+) (signerInfo, error) {
+	unsigned := slices.Clone(opts.UnsignedAttributes)
+	if opts.UnsignedAttrsFunc != nil {
+		extra, err := opts.UnsignedAttrsFunc(sig)
+		if err != nil {
+			return signerInfo{}, fmt.Errorf("cms: unsigned attributes: %w", err)
+		}
+		unsigned = append(unsigned, extra...)
+	}
+
+	sid, err := asn1.Marshal(issuerAndSerialNumber{Issuer: asn1.RawValue{FullBytes: cert.RawIssuer}, SerialNumber: cert.SerialNumber})
+	if err != nil {
+		return signerInfo{}, err
+	}
+	si := signerInfo{
+		Version:            1,
+		SID:                asn1.RawValue{FullBytes: sid},
+		DigestAlgorithm:    pkix.AlgorithmIdentifier{Algorithm: digestOID},
+		SignedAttrs:        asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: attrs[headerLength(attrs):]},
+		SignatureAlgorithm: sigAlg,
+		Signature:          sig,
+	}
+	if len(unsigned) > 0 {
+		uattrs, err := marshalAttributes(unsigned)
+		if err != nil {
+			return signerInfo{}, fmt.Errorf("cms: marshal unsigned attributes: %w", err)
+		}
+		si.UnsignedAttrs = asn1.RawValue{Class: classContext, Tag: 1, IsCompound: true, Bytes: uattrs[headerLength(uattrs):]}
+	}
+	return si, nil
+}
+
+func encodeCertificates(leaf *x509.Certificate, certs []*x509.Certificate) asn1.RawValue {
+	if certs == nil {
+		certs = []*x509.Certificate{leaf}
+	}
+	var raws [][]byte
+	for _, c := range certs {
+		if c != nil {
+			raws = append(raws, c.Raw)
+		}
+	}
+	if len(raws) == 0 {
+		return asn1.RawValue{}
+	}
+	slices.SortFunc(raws, bytes.Compare)
+	return asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: bytes.Join(raws, nil)}
 }
 
 // signatureAlgorithm is the algorithm identifier and signer options for a

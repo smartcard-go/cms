@@ -66,7 +66,6 @@ type pssParameters struct {
 
 // The ASN.1 tags this package writes or checks by number.
 const (
-	tagSequence     = 0x30
 	tagSet          = 0x31
 	classContext    = 2
 	tagSubjectKeyID = 0 // [0] SubjectKeyIdentifier in a SignerIdentifier

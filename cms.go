@@ -80,6 +80,16 @@ func (s *SignerInfo) Attribute(t asn1.ObjectIdentifier) (Attribute, bool) {
 	return Attribute{}, false
 }
 
+// UnsignedAttribute is the signer's unsigned attribute of type t.
+func (s *SignerInfo) UnsignedAttribute(t asn1.ObjectIdentifier) (Attribute, bool) {
+	for _, a := range s.UnsignedAttributes {
+		if a.Type.Equal(t) {
+			return a, true
+		}
+	}
+	return Attribute{}, false
+}
+
 // Unmarshal decodes the attribute's single value into out, as
 // asn1.Unmarshal does. An attribute of more or fewer values than one fails.
 func (a Attribute) Unmarshal(out any) error {

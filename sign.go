@@ -35,6 +35,15 @@ type SignOptions struct {
 	// digest, which are always there.
 	Attributes []Attribute
 
+	// UnsignedAttributes are unsigned attributes attached to the SignerInfo
+	// ([1] IMPLICIT UnsignedAttributes, RFC 5652 §5.3).
+	UnsignedAttributes []Attribute
+
+	// UnsignedAttrsFunc, when non-nil, is called after the signature value is
+	// computed to produce additional unsigned attributes (such as an RFC 3161
+	// signature timestamp token computed over the raw signature bytes).
+	UnsignedAttrsFunc func(signature []byte) ([]Attribute, error)
+
 	// Certificates are those to carry: the signer's where nil. Use
 	// OmitCertificates for none.
 	Certificates     []*x509.Certificate
@@ -100,6 +109,15 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		return nil, fmt.Errorf("cms: sign: %w", err)
 	}
 
+	unsigned := slices.Clone(opts.UnsignedAttributes)
+	if opts.UnsignedAttrsFunc != nil {
+		extra, err := opts.UnsignedAttrsFunc(sig)
+		if err != nil {
+			return nil, fmt.Errorf("cms: unsigned attributes: %w", err)
+		}
+		unsigned = append(unsigned, extra...)
+	}
+
 	sid, err := asn1.Marshal(issuerAndSerialNumber{Issuer: asn1.RawValue{FullBytes: cert.RawIssuer}, SerialNumber: cert.SerialNumber})
 	if err != nil {
 		return nil, err
@@ -111,6 +129,13 @@ func Sign(content []byte, cert *x509.Certificate, key crypto.Signer, opts SignOp
 		SignedAttrs:        asn1.RawValue{Class: classContext, Tag: 0, IsCompound: true, Bytes: attrs[headerLength(attrs):]},
 		SignatureAlgorithm: sigAlg,
 		Signature:          sig,
+	}
+	if len(unsigned) > 0 {
+		uattrs, err := marshalAttributes(unsigned)
+		if err != nil {
+			return nil, fmt.Errorf("cms: marshal unsigned attributes: %w", err)
+		}
+		si.UnsignedAttrs = asn1.RawValue{Class: classContext, Tag: 1, IsCompound: true, Bytes: uattrs[headerLength(uattrs):]}
 	}
 
 	version := 1 // RFC 5652 §5.1: 3 for content that is not id-data
